@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@atcute/jetstream": "^2.2.1",
     "@atproto-labs/fetch-node": "^0.4.4",
     "@atproto/api": "^0.30.0",
     "@atproto/identity": "^0.5.20",

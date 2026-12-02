@@ -42,7 +42,8 @@ Source: npm metadata and tarball `.d.ts` / READMEs only.
 - Use `@atproto-labs/fetch-node` 0.4.3 `safeFetchWrap` for any other server-side fetch of user-influenced URLs (for example PDS `listRecords`). Defaults: HTTPS, port 443, 10 s timeout, 512 KiB cap. Each call must pass `redirect` explicitly.
 - Lexicon codegen: `@atproto/lex-cli` 0.10.16 (dev). Validation: `@atproto/lexicon` 0.7.17 (runtime).
 - `@atproto/oauth-client-node` 0.5.13 requires Node >= 22.
-- **UNCONFIRMED:** default SSRF protection is real runtime behavior (read from `.d.ts` only); `did.resolve*` timeout; `lex-cli` command syntax; `@atproto/lexicon` export names; Next.js bundling of the undici aliases.
+- Settled in Sprint 4 (see "Sprint 0 items settled" there): SSRF protection is real runtime behavior; `did.resolve*` honors the timeout.
+- **UNCONFIRMED:** `lex-cli` command syntax; `@atproto/lexicon` export names; Next.js bundling of the undici aliases.
 
 ### Next.js and SQLite (Sprints 1, 5, 6)
 
@@ -291,7 +292,7 @@ Closes from earlier sprints: `/reviews` 50-record limit; hidden invalid records 
 
 - Local production build against both test accounts on their real PDS: 36 browser checks pass, with repo state read independently through `listRecords`, and all test records deleted afterwards. The script is not in the repo. Covers signed-out and signed-in profiles, real OAuth login and publish, pagination at 35 and exactly 25 records, all hidden-record cases, a `$link` field through list and edit, reader time zones, cursor edge cases, and not-found pages.
 - `npm test`: 126 unit tests pass. The handle check in both directions is unit-tested with a mocked resolver only; a live test needs a domain pointing at another account's DID.
-- Not yet run on `https://bookshelf.kirbyjayes.com`.
+- Live on `https://bookshelf.kirbyjayes.com` (2026-11-17, after deploying `main` at `7bb7a06`): both test accounts' profiles show their review signed out and signed in, matching `listRecords` on their PDS; review links reach `/book/<work key>` (200); `@`/uppercase handles normalize; unknown, invalid and `.internal` handles and a bad book id return 404; a garbage cursor shows "No more reviews"; `/reviews` signed out redirects to sign-in; the metadata check passes. The two test reviews were left in place.
 
 ### Sprint 4 code review (2026-11-07, `/code-review` medium)
 
@@ -327,5 +328,93 @@ Passed by Kirby's decision after five questions. Answered unaided: the handle ch
 
 Not covered: which records `readReviews` hides, and why `lib/repo-page.ts` takes the network call as a parameter.
 
-Carried forward:
-- Exit criteria not yet run on `https://bookshelf.kirbyjayes.com` (Sprint 6 runs all S1 to S5 criteria live).
+Exit criteria confirmed live on 2026-11-17 (see Verified above).
+
+## Sprint 5 handoff (indexer and book page)
+
+Plan: Sprint 5 in the sprint plan artifact (https://claude.ai/artifact/LftUT4RFFyXSXNt79KsVjT). Its three directives apply: completion gate (`/code-review` plus Q&A with Kirby), Opus orchestrates with Sonnet subagents for simple tasks, and failing tests are fixed in code, never in tests. Work on branch `sprintfive`, created from `main` at `7bb7a06` (Sprint 4 merged and deployed).
+
+Starting state: no `instrumentation.ts` exists, and `@atcute/jetstream` is not installed. SQLite is opened in `lib/db.ts`, and `lib/stores.ts` holds the OAuth stores.
+
+Decided by Kirby (2026-11-17):
+- Book title and authors come from Open Library, not the record. The indexer looks up each new `bookId` once through a queue at about 1 request/second and caches it in SQLite. A `bookId` that Open Library does not know is hidden. Closes the Sprint 3 Q&A item.
+- If one user has several reviews of the same book, the book page shows only that user's newest. Profiles still list all of them.
+
+Still open, to ask Kirby before building:
+- Book page order: first-seen time (stored by the indexer; write-through counts as seen at publish time) or record key, as profiles use. First-seen is the order an author cannot fake (Sprint 4 Q&A).
+- Handle cache: the plan asks for a short-TTL DID-to-handle cache for the book page, while the Sprint 4 code review deferred profile identity caching to Sprint 6. The choice is a cache for the book page only, or one shared with `/u/[handle]` now.
+
+Read before starting (details live in the sections named):
+- "Jetstream (Sprint 5)": hosts, v2 params, inclusive `seq` cursor, client choice. The replay window on public hosts is still **UNCONFIRMED**. Behavior on `CursorTooOld` still has to be decided; a fallback is suggested there.
+- "Next.js and SQLite": `instrumentation.ts` rules (Node runtime only, dynamic import, build-phase guard). This is the first real SQLite open on Fly, and the Linux prebuild load is untested. Add a DB read to `/api/health` (deferred in the Sprint 0 code review).
+- "Identity and safe fetch": resolving DIDs to handles for the book page goes through `idResolver()` in `lib/identity.ts`, with the same bidirectional check as `resolveProfile` in `lib/profile.ts`.
+- Validation: reuse `validReview` / `readReviews` in `lib/review-record.ts` for Jetstream records, so the indexer and profiles accept the same records.
+- `/book/[id]` is the confirmed stub; Sprint 5 adds the reviews.
+
+Live test data: one review each on `bookshelf-test.bsky.social` (A Desolation Called Peace) and `bookshelf-test-1.bsky.social` (Children of Time), written 2026-11-17 before the indexer existed. v1 has no backfill, so they will never be indexed. The Sprint 5 exit checks need new reviews, including two accounts reviewing the same book.
+
+## Sprint 5 notes (indexer and book page)
+
+### Decisions (Kirby, 2026-11-17)
+
+- Book page order: record key, newest first, as on profiles (not first-seen).
+- Handle cache: book page only (`lib/handles.ts`); `/u/[handle]` stays uncached until Sprint 6.
+- `CursorTooOld`: fall back to the live tip and log the gap.
+
+### Running
+
+- The indexer starts from `instrumentation.ts` under `next dev`, `next start` and the standalone server. `INDEXER=off` disables it. `JETSTREAM_URL` overrides the host (default `wss://jetstream.us-east.bsky.network`, nearest `iad`).
+- `/api/health` now reads SQLite (503 if it fails) and reports `indexer.started` / `indexer.connected`. The indexer state does not fail the check.
+
+### Design notes
+
+- Tables in `lib/db.ts`: `review` (PK `did, rkey`, index on `book_id`), `book` (Open Library cache: `pending` / `found` / `unknown`), `jetstream_cursor` (seq per host, since a seq is only valid on the host that issued it), `review_rev` (last applied commit `rev` per `did, rkey`, deletes included).
+- `lib/index-event.ts` `opFromCommit` maps a commit to upsert, delete or skip. It reuses `readReviews`, so the index and profiles accept the same records. A create or update that fails validation becomes a delete, so an edit that breaks a record removes the old version.
+- Write-through: `lib/reviews.ts` calls the same `opFromCommit` + `applyOp` after each successful PDS write, with the `commit.rev` the PDS returns. A failure there is logged, not shown: the PDS write succeeded and Jetstream applies it anyway. A response without `commit` (optional in the lexicon) gets no write-through.
+- Ordering (code review fix, 2026-11-30): `applyOp(op, rev)` ignores a change whose `rev` is at or below the one stored in `review_rev` for that record, so a lagging Jetstream event cannot undo a newer write-through, and a delete is kept as a tombstone. A missing or malformed `rev` is not applied.
+- Cursor: `@atcute/jetstream` marks a seq for saving only after the loop asks for the next event, so a saved seq is always already applied. On reconnect it drops events at or below the saved seq (`subscribe-events.js`), so nothing replays. (Corrected 2026-11-30; this note earlier said one event replays.) Saved at most every 1 s.
+- Failed index writes: retried 6 times (0.25 s doubling, about 8 s), then thrown out of the consume loop. The event's seq is never saved, so after the 5 s restart it is delivered again. An event that always fails stalls the indexer (shows as `connected: false`).
+- `CursorTooOld` cannot be seen by the WebSocket client (it is a pre-upgrade 400, and the library retries forever). `load()` runs before every connection and first sends a plain HTTPS GET with the saved cursor: 426 means usable, 400 `CursorTooOld` means stale. Checked live 2026-11-17 (`cursor=1` returned `CursorTooOld ... below lookback floor 27232831444`). A network failure keeps the cursor.
+- Book queue: looks up only books that some indexed review still names. An outage retries after 60 s. An "unknown" result (Open Library has no such work, or its search index lags) is trusted for 1 h, then looked up again. A work Open Library does not know is a 404, which hides its reviews. Title and authors on the page are always Open Library's.
+- Book lookups are paced at one per 1.1 s across the queue and book page misses (`lib/book-limit.ts`). A page miss waits up to 3 s for a slot, then shows "Too many book lookups". A miss already in `getBook`'s in-memory cache skips the pacing. Search is not paced.
+- Book page misses store their result only for a book a review names (`storeBook` is update-only), so visits to arbitrary ids add no rows.
+- Book page: one review per author (their newest by record key), at most 100. Handles are checked both ways; an unverified one shows a shortened DID. Cache TTL 5 min (failures 1 min). Lookups are shared between concurrent views, run 8 at a time, and the page waits at most 3 s in all; a slower one shows a shortened DID that time.
+- Deferred to Sprint 6 (Kirby, 2026-11-30): Jetstream `account` events. Reviews from deleted, taken-down or deactivated accounts stay in the index.
+
+### Verified so far (2026-11-17, local standalone build, scratch DB)
+
+- `npm run build` passes. `npm test`: 152 tests pass (26 new in `lib/index-event.test.ts`, written by a Sonnet subagent and reviewed).
+- The indexer starts once and connects to us-east. `/api/health` reports it.
+- A saved cursor of `1` logs the gap, clears the cursor and connects at the live tip.
+- `/book/OL45804W` renders with "No reviews of this book yet" and caches the book as `found`. `/book/OL1W` returns 404 and caches it as `unknown`.
+- Open Library from local Node gave `ECONNRESET` / connect timeouts on some requests while curl worked. The page showed the outage message and did not cache the failure.
+
+### Exit checks (2026-11-30)
+
+- Local exit checks passed, run by Kirby with both test accounts signed in through OAuth: same book from two accounts, edit and delete, and a review written while the server was stopped.
+- `npm test`: 152 pass. `npm run build` passes (Next.js 16.4.4).
+- `npm audit --omit=dev`: `next` 16.4.4 has 7 moderate advisories (fix available); `zod` <4.6.6 has 1 high via `@atproto-labs/*` (no fix yet).
+
+### Sprint 5 code review (2026-11-30, `/code-review` medium)
+
+Eight findings. Fixed: unknown books never retried; arbitrary book ids growing the `book` table and unpaced Open Library lookups; failed index writes skipped for good; out-of-order changes (rev check, approved by Kirby); handle lookups unbounded and not shared; handle cache evicting an unrelated entry; wrong cursor-replay comment. Deferred to Sprint 6: account events.
+
+After the fixes: `npm test` 174 pass (22 new in `lib/review-index.test.ts`, `lib/book-limit.test.ts`, `lib/handles.test.ts`). `npm run build` passes. Standalone server on a scratch DB: indexer connects; 6 uncached ids add no `book` rows, are paced about 1.1 s apart, and a repeat view is served from cache in 8 ms.
+
+### Sprint 5 Q&A (2026-12-02)
+
+Passed by Kirby's decision after two rounds of five questions, answered unaided. Held up: the `rev` check in `applyOp` and the `review_rev` tombstone (after re-ask), cursor replay inside the window versus the `CursorTooOld` reset to the live tip, the retry-then-throw stall and why the cursor stays before the failing event, `queueBook` as the only statement that creates a `book` row, `storeBook` being update-only (after three asks in round 1), and the book page's 3 s slot wait.
+
+Answered when re-asked or corrected, still the weakest points:
+- Outage versus unknown: an Open Library outage leaves the row `pending` with a 60 s retry and shows a temporary error (200). Only a definite "no such work" sets `unknown`, rechecked hourly, and returns a 404. Twice answered as `unknown`.
+- Permanence: a delete missed in a `CursorTooOld` gap is never repaired in v1. The author cannot delete again (the record is gone from the PDS, so `/reviews` cannot list it and `deleteRecord` returns `RecordNotFound`). Only a newer review by the same author hides it on the book page. Twice answered as recoverable.
+- Write-through runs in the server action, not the consumer, so a stalled indexer does not block it.
+- `/api/health` never fails because of the indexer; only a failed SQLite read gives a 503.
+- `readReviews`' URI-names-this-DID check guards against a PDS passing off another account's records. Jetstream commits cannot do that because they are signed in the repo they belong to, not because of the DID document.
+
+Found during Q&A, not fixed (read from the code, not tested):
+- A stalled indexer does not reliably show as `connected: false` (the design note above says it does). Each reconnect sets `connected: true` for the roughly 8 s of retries, then false for the 5 s wait, and `lastEventAt` updates on every redelivery. Only the repeated "index write failed" log shows the stall. Report the last successfully applied event in `/api/health`. Sprint 6.
+
+### Not yet done
+
+- First real SQLite open on Fly (Linux prebuild) happens on the next deploy.

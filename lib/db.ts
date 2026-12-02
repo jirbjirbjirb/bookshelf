@@ -21,5 +21,51 @@ export function getDb(): Database.Database {
     CREATE TABLE IF NOT EXISTS auth_session (did TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
 
+  // The review index (Sprint 5) is a derived copy of records in users' repos, filled by the Jetstream
+  // consumer and by write-through after this app's own writes. Keyed on (did, rkey): delivery is
+  // at-least-once, so every write is an upsert. authors is a JSON array.
+  // book holds Open Library's details per work key, looked up once by a queue (status pending, found
+  // or unknown). jetstream_cursor holds the last processed seq per Jetstream host, since seqs are
+  // specific to one instance.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS review (
+      did TEXT NOT NULL,
+      rkey TEXT NOT NULL,
+      cid TEXT NOT NULL,
+      book_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      authors TEXT NOT NULL,
+      cover_id INTEGER,
+      text TEXT NOT NULL,
+      rating INTEGER,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (did, rkey)
+    );
+    CREATE INDEX IF NOT EXISTS review_book_id ON review (book_id);
+    CREATE TABLE IF NOT EXISTS book (
+      book_id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      title TEXT,
+      authors TEXT,
+      cover_id INTEGER,
+      year INTEGER,
+      next_try_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS jetstream_cursor (service TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+  `);
+
+  // review_rev holds the repo revision of the last change applied to each (did, rkey), deletes
+  // included, so it doubles as a tombstone. Jetstream and write-through can deliver changes out of
+  // order; a change with a rev at or below the stored one is older and is ignored. Revs are TIDs,
+  // which sort as text in time order.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS review_rev (
+      did TEXT NOT NULL,
+      rkey TEXT NOT NULL,
+      rev TEXT NOT NULL,
+      PRIMARY KEY (did, rkey)
+    );
+  `);
+
   return (g.__bookshelfDb = db);
 }
