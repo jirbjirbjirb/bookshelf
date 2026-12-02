@@ -95,10 +95,15 @@ function store(url: string, page: SearchPage): void {
   cache.set(url, { expires: Date.now() + CACHE_TTL_MS, page });
 }
 
+const searchUrl = (params: Record<string, string>): string =>
+  `${BASE_URL}/search.json?${new URLSearchParams({ ...params, fields: FIELDS })}`;
+
+const bookParams = (id: string) => ({ q: `key:/works/${id}`, limit: "1" });
+
 async function search(
   params: Record<string, string>,
 ): Promise<Result<SearchPage>> {
-  const url = `${BASE_URL}/search.json?${new URLSearchParams({ ...params, fields: FIELDS })}`;
+  const url = searchUrl(params);
   const hit = cached(url);
   if (hit) return { ok: true, value: hit };
 
@@ -129,10 +134,16 @@ export function searchBooks(query: string): Promise<Result<SearchPage>> {
 // The id is checked first because it is interpolated into the query. A null value means no such work.
 export async function getBook(id: string): Promise<Result<Book | null>> {
   if (!isBookId(id)) return { ok: true, value: null };
-  const res = await search({ q: `key:/works/${id}`, limit: "1" });
+  const res = await search(bookParams(id));
   if (!res.ok) return res;
   return {
     ok: true,
     value: res.value.books.find((b) => b.id === id) ?? null,
   };
+}
+
+// True when getBook(id) would answer from the in-memory cache without a request, so callers that pace
+// requests (lib/book-limit.ts) need not wait for a slot.
+export function bookCached(id: string): boolean {
+  return isBookId(id) && cached(searchUrl(bookParams(id))) !== null;
 }

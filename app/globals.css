@@ -62,3 +62,10 @@ label textarea {
 .pager a {
   margin-right: 1rem;
 }
+.review {
+  padding: 0.75rem 0;
+  border-top: 1px solid #ddd;
+}
+.review p {
+  margin: 0.25rem 0;
+}

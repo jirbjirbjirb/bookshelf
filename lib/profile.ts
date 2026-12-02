@@ -35,7 +35,7 @@ const safeFetch = safeFetchWrap({
 });
 
 // The resolver's timeout covers its HTTP step but not its DNS lookup, so the whole call is bounded here.
-function withinTimeout<T>(work: Promise<T>): Promise<T> {
+export function withinTimeout<T>(work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(

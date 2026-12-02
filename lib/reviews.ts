@@ -14,6 +14,8 @@ import {
   type Result,
 } from "./review-record";
 import { loadReviewPage, type ReviewPage } from "./repo-page";
+import { opFromCommit, type Commit } from "./index-event";
+import { applyOp } from "./review-index";
 
 export type { StoredReview } from "./review-record";
 
@@ -47,6 +49,25 @@ async function withAgent<T>(
   }
 }
 
+// Write-through: after the PDS accepts a write, the same change goes into the index through the
+// function the Jetstream consumer uses, so the author sees the book page change at once. `rev` is the
+// commit revision the PDS returns; applyOp uses it to drop whichever copy of the change arrives second.
+// The PDS write has already succeeded, so a failure here is logged and not reported: Jetstream will
+// apply it anyway. The commit field is optional in the lexicon, so a PDS that omits it gets no
+// write-through.
+function writeThrough(
+  did: string,
+  rev: string | undefined,
+  change: Omit<Commit, "did" | "collection">,
+): void {
+  try {
+    const result = applyOp(opFromCommit({ did, collection: REVIEW_NSID, ...change }), rev);
+    if (result === "norev") console.warn("index write-through skipped: no commit rev", did, change.rkey);
+  } catch (err) {
+    console.error("index write-through failed", err);
+  }
+}
+
 export async function createReview(
   did: string,
   form: FormData,
@@ -59,6 +80,14 @@ export async function createReview(
       collection: REVIEW_NSID,
       record: record.value,
     });
+    const rkey = ownReviewRkey(data.uri, did);
+    if (rkey.ok)
+      writeThrough(did, data.commit?.rev, {
+        operation: "create",
+        rkey: rkey.value,
+        cid: data.cid,
+        record: record.value,
+      });
     return { ok: true, value: data.uri };
   });
 }
@@ -91,6 +120,12 @@ export async function editReview(
       record: record.value,
       swapRecord: loadedCid,
     });
+    writeThrough(did, data.commit?.rev, {
+      operation: "update",
+      rkey: rkey.value,
+      cid: data.cid,
+      record: record.value,
+    });
     return { ok: true, value: data.uri };
   });
 }
@@ -105,12 +140,13 @@ export async function deleteReview(
   if (!rkey.ok) return rkey;
   if (!loadedCid) return { ok: false, error: STALE };
   return withAgent(did, async (agent) => {
-    await agent.com.atproto.repo.deleteRecord({
+    const { data } = await agent.com.atproto.repo.deleteRecord({
       repo: did,
       collection: REVIEW_NSID,
       rkey: rkey.value,
       swapRecord: loadedCid,
     });
+    writeThrough(did, data.commit?.rev, { operation: "delete", rkey: rkey.value });
     return { ok: true, value: null };
   });
 }

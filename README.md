@@ -19,7 +19,7 @@ Live at [bookshelf.kirbyjayes.com](https://bookshelf.kirbyjayes.com). This is a 
 | Sign in with a Bluesky account | Live |
 | Search for a book and review it, with covers | Live |
 | Edit and delete your reviews, stored in your own repo | Live |
-| Public profile pages listing anyone's reviews by handle | Planned |
+| Public profile pages listing anyone's reviews by handle | Live |
 | Book pages showing every review of a book, across users | Planned |
 | Optionally cross-post a review to Bluesky | Planned |
 
