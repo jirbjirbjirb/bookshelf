@@ -401,7 +401,20 @@ Eight findings. Fixed: unknown books never retried; arbitrary book ids growing t
 
 After the fixes: `npm test` 174 pass (22 new in `lib/review-index.test.ts`, `lib/book-limit.test.ts`, `lib/handles.test.ts`). `npm run build` passes. Standalone server on a scratch DB: indexer connects; 6 uncached ids add no `book` rows, are paced about 1.1 s apart, and a repeat view is served from cache in 8 ms.
 
+### Sprint 5 Q&A (2026-12-02)
+
+Passed by Kirby's decision after two rounds of five questions, answered unaided. Held up: the `rev` check in `applyOp` and the `review_rev` tombstone (after re-ask), cursor replay inside the window versus the `CursorTooOld` reset to the live tip, the retry-then-throw stall and why the cursor stays before the failing event, `queueBook` as the only statement that creates a `book` row, `storeBook` being update-only (after three asks in round 1), and the book page's 3 s slot wait.
+
+Answered when re-asked or corrected, still the weakest points:
+- Outage versus unknown: an Open Library outage leaves the row `pending` with a 60 s retry and shows a temporary error (200). Only a definite "no such work" sets `unknown`, rechecked hourly, and returns a 404. Twice answered as `unknown`.
+- Permanence: a delete missed in a `CursorTooOld` gap is never repaired in v1. The author cannot delete again (the record is gone from the PDS, so `/reviews` cannot list it and `deleteRecord` returns `RecordNotFound`). Only a newer review by the same author hides it on the book page. Twice answered as recoverable.
+- Write-through runs in the server action, not the consumer, so a stalled indexer does not block it.
+- `/api/health` never fails because of the indexer; only a failed SQLite read gives a 503.
+- `readReviews`' URI-names-this-DID check guards against a PDS passing off another account's records. Jetstream commits cannot do that because they are signed in the repo they belong to, not because of the DID document.
+
+Found during Q&A, not fixed (read from the code, not tested):
+- A stalled indexer does not reliably show as `connected: false` (the design note above says it does). Each reconnect sets `connected: true` for the roughly 8 s of retries, then false for the 5 s wait, and `lastEventAt` updates on every redelivery. Only the repeated "index write failed" log shows the stall. Report the last successfully applied event in `/api/health`. Sprint 6.
+
 ### Not yet done
 
 - First real SQLite open on Fly (Linux prebuild) happens on the next deploy.
-- Completion gate: Q&A with Kirby.
