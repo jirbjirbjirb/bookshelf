@@ -415,6 +415,17 @@ Answered when re-asked or corrected, still the weakest points:
 Found during Q&A, not fixed (read from the code, not tested):
 - A stalled indexer does not reliably show as `connected: false` (the design note above says it does). Each reconnect sets `connected: true` for the roughly 8 s of retries, then false for the 5 s wait, and `lastEventAt` updates on every redelivery. Only the repeated "index write failed" log shows the stall. Report the last successfully applied event in `/api/health`. Sprint 6.
 
-### Not yet done
+### Verified live (2026-12-02)
 
-- First real SQLite open on Fly (Linux prebuild) happens on the next deploy.
+On `https://bookshelf.kirbyjayes.com` (Fly release v9, `main` at `9ca2b7e`), against both test accounts signed in through real OAuth on bsky.social: 19 browser checks pass. The script is not in the repo. Repo state was read independently through public `listRecords`.
+
+- First SQLite open on Fly works (Linux prebuild loads): `/api/health` returns 200 with `indexer.started` and `indexer.connected` true, before and after the run. Logs show the indexer connecting to us-east within a second of boot.
+- Same book from both accounts (`OL59800W`): both reviews appear on the book page at once through write-through, with handles verified both ways, newest first.
+- Edit through the app: book page shows the new text and rating, not the old.
+- Write and delete from another client (direct PDS `createRecord` / `deleteRecord`): each reached the book page through Jetstream in about 2 s. While the author had two reviews of the book, only the newest showed.
+- Delete through the app: gone from the book page at once.
+- `/book/OL1W` (unknown work) and `/book/not-an-id` return 404. `npm run check:metadata` passes.
+- All test records deleted afterwards; the book page shows "No reviews of this book yet" again. The two Sprint 4 test reviews (written 2026-11-17) were left in place and remain unindexed (no backfill).
+- A first run stopped early on two faults in the test script (React's `@<!-- -->handle` text split; a locator lost once the edit form replaced the review text). Its two leftover records were deleted directly on the PDS, and Jetstream removed them from the index.
+
+Sprint 5 complete.
